@@ -25,16 +25,63 @@ bun add tiny-serial
 
 ## Usage
 
+### Open a port and read lines
+
 ```ts
 import { SerialPort, ReadlineParser } from 'tiny-serial'
 
 const port = new SerialPort({ path: '/dev/ttyUSB0', baudRate: 9600 })
 const parser = port.pipe(new ReadlineParser({ delimiter: '\n' }))
 
-parser.on('data', (line) => console.log(line))
+await port.open()
 
-await port.write(Buffer.from('hello\n'))
+parser.on('data', (line: Buffer) => console.log(line.toString()))
+```
+
+### Write data
+
+```ts
+await port.write('hello\n')
+await port.write(Buffer.from([0x01, 0x02, 0x03]))
+```
+
+### Close
+
+```ts
 await port.close()
+```
+
+### List available ports
+
+```ts
+const ports = await SerialPort.list()
+// [{ path: '/dev/ttyUSB0', portType: 'UsbPort' }, ...]
+```
+
+### Handle errors
+
+`open()`, `write()`, and `drain()` reject on failure. Unsolicited errors (e.g. device disconnected mid-stream) emit an `'error'` event.
+
+```ts
+try {
+  await port.open()
+} catch (err) {
+  console.error('failed to open:', err.message)
+}
+
+port.on('error', (err) => console.error('port error:', err.message))
+```
+
+### Async iteration
+
+`SerialPort` extends `Readable`, so you can iterate over incoming data:
+
+```ts
+await port.open()
+
+for await (const chunk of port) {
+  console.log(chunk) // Buffer
+}
 ```
 
 ## API
@@ -42,7 +89,7 @@ await port.close()
 ### `new SerialPort(options)`
 
 ```ts
-export interface SerialPortOptions {
+interface SerialPortOptions {
   path: string
   baudRate: number
   dataBits?: 5 | 6 | 7 | 8
@@ -51,18 +98,32 @@ export interface SerialPortOptions {
   rtscts?: boolean
   xon?: boolean
   xoff?: boolean
-  autoOpen?: boolean
 }
 ```
 
-**Methods:** `open()`, `close()`, `write(data)`, `setPin(pin, value)`, `listPorts()`
+| Method | Returns | Description |
+|---|---|---|
+| `open()` | `Promise<void>` | Open the port |
+| `close()` | `Promise<void>` | Close the port |
+| `write(data)` | `Promise<void>` | Write a buffer or string |
+| `drain()` | `Promise<void>` | Wait for output buffer to flush |
+| `SerialPort.list()` | `Promise<PortInfo[]>` | List available ports |
 
 ### Parsers
 
-- **ReadlineParser**: Split on a delimiter string (default `\n`)
-- **ByteLengthParser**: Emit fixed-size chunks
-- **RegexParser**: Split on a regex match
-- **InterByteTimeoutParser**: Emit after a silence gap (ms)
+Pipe the port into a parser to transform the raw byte stream:
+
+```ts
+const parser = port.pipe(new ReadlineParser({ delimiter: '\r\n' }))
+parser.on('data', (line: Buffer) => { ... })
+```
+
+| Parser | Description |
+|---|---|
+| `ReadlineParser` | Split on a delimiter string (default `\n`) |
+| `ByteLengthParser` | Emit fixed-size chunks |
+| `RegexParser` | Split on a regex match |
+| `InterByteTimeoutParser` | Emit after a silence gap (ms) |
 
 ### `MockSerialPort`
 
@@ -71,17 +132,45 @@ Drop-in replacement with no native dependencies — use in tests and CI.
 ```ts
 import { MockSerialPort } from 'tiny-serial'
 
-const mock = new MockSerialPort({ path: '/dev/mock', baudRate: 9600 })
-mock.simulateData(Buffer.from('hello\n'))
+const port = new MockSerialPort({ path: '/dev/mock', baudRate: 9600 })
+await port.open()
+
+// Register a request/response pair
+port.mockReply('AT\r', 'OK\r\n', 10)
+
+const parser = port.pipe(new ReadlineParser({ delimiter: '\r\n' }))
+parser.on('data', (line: Buffer) => console.log(line.toString())) // 'OK'
+
+await port.write('AT\r')
+```
+
+## Testing with dependency injection
+
+`SerialPort` accepts an optional second constructor argument for injecting a mock native implementation. This lets you test your own code against the real `SerialPort` class without a connected device:
+
+```ts
+import { SerialPort, type INativeSerialPort, type INativeSerialPortClass } from 'tiny-serial'
+
+class MockNative implements INativeSerialPort {
+  open(_path: string, _baud: number, cb: (err: Error | null, data: Buffer) => void) {
+    // simulate incoming data
+    setTimeout(() => cb(null, Buffer.from('hello\n')), 10)
+  }
+  write(_data: Buffer) { return Promise.resolve() }
+  drain() { return Promise.resolve() }
+  close() {}
+}
+
+const port = new SerialPort({ path: '/dev/ttyUSB0', baudRate: 9600 }, MockNative as unknown as INativeSerialPortClass)
+await port.open()
 ```
 
 ## Development
 
 ```bash
 bun run build:debug   # Rust (debug) + TypeScript
-bun run test          # AVA tests (Node)
-bun run test:bun      # bun test
-bun run bench         # parser benchmarks
+bun run test          # run all tests
+bun run test:bun      # bun test (pure TS layer only)
 ```
 
 Hardware tests require `socat`: `./scripts/test-hardware.sh`
