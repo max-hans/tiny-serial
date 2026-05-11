@@ -6,176 +6,203 @@
  *
  * These tests are skipped if the env vars are not set.
  */
-import { test, expect } from 'bun:test'
-import { SerialPort } from '../lib/SerialPort.js'
-import { ReadlineParser } from '../lib/parsers/ReadlineParser.js'
-const portA = process.env['SERIAL_PORT_A']
-const portB = process.env['SERIAL_PORT_B']
-const hasVirtualPorts = Boolean(portA && portB)
+/** biome-ignore-all lint/style/noNonNullAssertion: test-file */
+import { expect, test } from "bun:test";
+import { ReadlineParser } from "../lib/parsers/ReadlineParser.js";
+import { SerialPort } from "../lib/SerialPort.js";
 
-test.serial('listPorts: returns at least one entry', async () => {
-  const ports = await SerialPort.list()
-  console.log('ports:', ports.map((p) => p.path).join(', ') || '(none)')
-  expect(Array.isArray(ports)).toBe(true)
-})
+const portA = process.env["SERIAL_PORT_A"];
+const portB = process.env["SERIAL_PORT_B"];
+const hasVirtualPorts = Boolean(portA && portB);
 
-test.serial('loopback: write to port A, read from port B', async () => {
-  if (!hasVirtualPorts) return console.log('skipped: no virtual ports')
+test.serial("listPorts: returns at least one entry", async () => {
+	const ports = await SerialPort.list();
+	console.log("ports:", ports.map((p) => p.path).join(", ") || "(none)");
+	expect(Array.isArray(ports)).toBe(true);
+});
 
-  console.log(`opening ${portA} and ${portB}`)
-  const a = new SerialPort({ path: portA!, baudRate: 0 })
-  const b = new SerialPort({ path: portB!, baudRate: 0 })
-  a.on('error', (err) => console.log('port A error:', err.message))
-  b.on('error', (err) => console.log('port B error:', err.message))
+test.serial("loopback: write to port A, read from port B", async () => {
+	if (!hasVirtualPorts) return console.log("skipped: no virtual ports");
 
-  const parser = new ReadlineParser({ delimiter: '\n' })
-  b.pipe(parser)
+	console.log(`opening ${portA} and ${portB}`);
+	const a = new SerialPort({ path: portA!, baudRate: 0 });
+	const b = new SerialPort({ path: portB!, baudRate: 0 });
+	a.on("error", (err) => console.log("port A error:", err.message));
+	b.on("error", (err) => console.log("port B error:", err.message));
 
-  await Promise.all([a.open(), b.open()])
-  console.log('both ports open')
+	const parser = new ReadlineParser({ delimiter: "\n" });
+	b.pipe(parser);
 
-  const linePromise = new Promise<string>((resolve) => parser.once('data', (d: Buffer) => resolve(d.toString())))
-  await a.write(Buffer.from('HELLO\n'))
-  const line = await linePromise
-  console.log('received:', line)
-  expect(line).toBe('HELLO')
+	await Promise.all([a.open(), b.open()]);
+	console.log("both ports open");
 
-  await Promise.all([a.close(), b.close()])
-  console.log('both ports closed')
-})
+	const linePromise = new Promise<string>((resolve) =>
+		parser.once("data", (d: Buffer) => resolve(d.toString())),
+	);
+	await a.write(Buffer.from("HELLO\n"));
+	const line = await linePromise;
+	console.log("received:", line);
+	expect(line).toBe("HELLO");
 
-test.serial('concurrency: 100 rapid writes complete without dropped bytes', async () => {
-  if (!hasVirtualPorts) return console.log('skipped: no virtual ports')
+	await Promise.all([a.close(), b.close()]);
+	console.log("both ports closed");
+});
 
-  console.log(`opening ${portA} and ${portB}`)
-  const a = new SerialPort({ path: portA!, baudRate: 0 })
-  const b = new SerialPort({ path: portB!, baudRate: 0 })
-  a.on('error', (err) => console.log('port A error:', err.message))
-  b.on('error', (err) => console.log('port B error:', err.message))
+test.serial(
+	"concurrency: 100 rapid writes complete without dropped bytes",
+	async () => {
+		if (!hasVirtualPorts) return console.log("skipped: no virtual ports");
 
-  await Promise.all([a.open(), b.open()])
-  console.log('both ports open, firing 100 writes')
+		console.log(`opening ${portA} and ${portB}`);
+		const a = new SerialPort({ path: portA!, baudRate: 0 });
+		const b = new SerialPort({ path: portB!, baudRate: 0 });
+		a.on("error", (err) => console.log("port A error:", err.message));
+		b.on("error", (err) => console.log("port B error:", err.message));
 
-  const received: Buffer[] = []
-  b.on('data', (chunk: Buffer) => received.push(chunk))
+		await Promise.all([a.open(), b.open()]);
+		console.log("both ports open, firing 100 writes");
 
-  await Promise.all(Array.from({ length: 100 }, (_, i) => a.write(Buffer.from(`MSG${i}\n`))))
+		const received: Buffer[] = [];
+		b.on("data", (chunk: Buffer) => received.push(chunk));
 
-  await new Promise((resolve) => setTimeout(resolve, 500))
+		await Promise.all(
+			Array.from({ length: 100 }, (_, i) => a.write(Buffer.from(`MSG${i}\n`))),
+		);
 
-  const total = Buffer.concat(received).toString()
-  console.log(`received ${received.length} chunks, ${total.length} bytes total`)
-  for (let i = 0; i < 100; i++) {
-    expect(total.includes(`MSG${i}`)).toBe(true)
-  }
+		await new Promise((resolve) => setTimeout(resolve, 500));
 
-  await Promise.all([a.close(), b.close()])
-  console.log('both ports closed')
-})
+		const total = Buffer.concat(received).toString();
+		console.log(
+			`received ${received.length} chunks, ${total.length} bytes total`,
+		);
+		for (let i = 0; i < 100; i++) {
+			expect(total.includes(`MSG${i}`)).toBe(true);
+		}
 
-test.serial('teardown: open, read/write, close, reopen without hanging', async () => {
-  if (!hasVirtualPorts) return console.log('skipped: no virtual ports')
+		await Promise.all([a.close(), b.close()]);
+		console.log("both ports closed");
+	},
+);
 
-  for (let i = 0; i < 3; i++) {
-    console.log(`cycle ${i + 1}: opening ${portA}`)
-    const port = new SerialPort({ path: portA!, baudRate: 0 })
-    port.on('error', (err) => console.log(`cycle ${i + 1} error:`, err.message))
+test.serial(
+	"teardown: open, read/write, close, reopen without hanging",
+	async () => {
+		if (!hasVirtualPorts) return console.log("skipped: no virtual ports");
 
-    await port.open()
-    console.log(`cycle ${i + 1}: open, writing`)
+		for (let i = 0; i < 3; i++) {
+			console.log(`cycle ${i + 1}: opening ${portA}`);
+			const port = new SerialPort({ path: portA!, baudRate: 0 });
+			port.on("error", (err) =>
+				console.log(`cycle ${i + 1} error:`, err.message),
+			);
 
-    await port.write(Buffer.from('test'))
-    console.log(`cycle ${i + 1}: write done, closing`)
+			await port.open();
+			console.log(`cycle ${i + 1}: open, writing`);
 
-    await port.close()
-    console.log(`cycle ${i + 1}: closed`)
-  }
-})
+			await port.write(Buffer.from("test"));
+			console.log(`cycle ${i + 1}: write done, closing`);
 
-test.serial('error: opening an invalid path rejects and isOpen stays false', async () => {
-  const port = new SerialPort({ path: '/dev/nonexistent_bun_serial_test', baudRate: 0 })
-  await expect(port.open()).rejects.toThrow()
-  expect(port.isOpen).toBe(false)
-})
+			await port.close();
+			console.log(`cycle ${i + 1}: closed`);
+		}
+	},
+);
 
-test.serial('bidirectional: write from B, read from A', async () => {
-  if (!hasVirtualPorts) return console.log('skipped: no virtual ports')
+test.serial(
+	"error: opening an invalid path rejects and isOpen stays false",
+	async () => {
+		const port = new SerialPort({
+			path: "/dev/nonexistent_bun_serial_test",
+			baudRate: 0,
+		});
+		await expect(port.open()).rejects.toThrow();
+		expect(port.isOpen).toBe(false);
+	},
+);
 
-  console.log(`opening ${portA} and ${portB}`)
-  const a = new SerialPort({ path: portA!, baudRate: 0 })
-  const b = new SerialPort({ path: portB!, baudRate: 0 })
-  a.on('error', (err) => console.log('port A error:', err.message))
-  b.on('error', (err) => console.log('port B error:', err.message))
+test.serial("bidirectional: write from B, read from A", async () => {
+	if (!hasVirtualPorts) return console.log("skipped: no virtual ports");
 
-  const parser = new ReadlineParser({ delimiter: '\n' })
-  a.pipe(parser)
+	console.log(`opening ${portA} and ${portB}`);
+	const a = new SerialPort({ path: portA!, baudRate: 0 });
+	const b = new SerialPort({ path: portB!, baudRate: 0 });
+	a.on("error", (err) => console.log("port A error:", err.message));
+	b.on("error", (err) => console.log("port B error:", err.message));
 
-  await Promise.all([a.open(), b.open()])
+	const parser = new ReadlineParser({ delimiter: "\n" });
+	a.pipe(parser);
 
-  const linePromise = new Promise<string>((resolve) => parser.once('data', (d: Buffer) => resolve(d.toString())))
-  await b.write(Buffer.from('FROM_B\n'))
-  const line = await linePromise
-  expect(line).toBe('FROM_B')
+	await Promise.all([a.open(), b.open()]);
 
-  await Promise.all([a.close(), b.close()])
-})
+	const linePromise = new Promise<string>((resolve) =>
+		parser.once("data", (d: Buffer) => resolve(d.toString())),
+	);
+	await b.write(Buffer.from("FROM_B\n"));
+	const line = await linePromise;
+	expect(line).toBe("FROM_B");
 
-test.serial('binary: non-ASCII bytes arrive uncorrupted', async () => {
-  if (!hasVirtualPorts) return console.log('skipped: no virtual ports')
+	await Promise.all([a.close(), b.close()]);
+});
 
-  const a = new SerialPort({ path: portA!, baudRate: 0 })
-  const b = new SerialPort({ path: portB!, baudRate: 0 })
+test.serial("binary: non-ASCII bytes arrive uncorrupted", async () => {
+	if (!hasVirtualPorts) return console.log("skipped: no virtual ports");
 
-  await Promise.all([a.open(), b.open()])
+	const a = new SerialPort({ path: portA!, baudRate: 0 });
+	const b = new SerialPort({ path: portB!, baudRate: 0 });
 
-  const payload = Buffer.from([0x01, 0x7e, 0x80, 0xfe, 0xff, 0x42])
-  const received: Buffer[] = []
-  b.on('data', (chunk: Buffer) => received.push(chunk))
+	await Promise.all([a.open(), b.open()]);
 
-  await a.write(payload)
-  await new Promise((resolve) => setTimeout(resolve, 300))
+	const payload = Buffer.from([0x01, 0x7e, 0x80, 0xfe, 0xff, 0x42]);
+	const received: Buffer[] = [];
+	b.on("data", (chunk: Buffer) => received.push(chunk));
 
-  const total = Buffer.concat(received)
-  expect(total).toEqual(payload)
+	await a.write(payload);
+	await new Promise((resolve) => setTimeout(resolve, 300));
 
-  await Promise.all([a.close(), b.close()])
-})
+	const total = Buffer.concat(received);
+	expect(total).toEqual(payload);
 
-test.serial('drain: resolves after write without error', async () => {
-  if (!hasVirtualPorts) return console.log('skipped: no virtual ports')
+	await Promise.all([a.close(), b.close()]);
+});
 
-  const a = new SerialPort({ path: portA!, baudRate: 0 })
-  const b = new SerialPort({ path: portB!, baudRate: 0 })
-  a.on('error', (err) => console.log('port A error:', err.message))
-  b.on('error', (err) => console.log('port B error:', err.message))
+test.serial("drain: resolves after write without error", async () => {
+	if (!hasVirtualPorts) return console.log("skipped: no virtual ports");
 
-  await Promise.all([a.open(), b.open()])
+	const a = new SerialPort({ path: portA!, baudRate: 0 });
+	const b = new SerialPort({ path: portB!, baudRate: 0 });
+	a.on("error", (err) => console.log("port A error:", err.message));
+	b.on("error", (err) => console.log("port B error:", err.message));
 
-  await a.write(Buffer.from('DRAIN_TEST\n'))
-  await a.drain()
+	await Promise.all([a.open(), b.open()]);
 
-  await Promise.all([a.close(), b.close()])
-})
+	await a.write(Buffer.from("DRAIN_TEST\n"));
+	await a.drain();
 
-test.serial('large write: payload larger than the 4 KiB read buffer arrives complete', async () => {
-  if (!hasVirtualPorts) return console.log('skipped: no virtual ports')
+	await Promise.all([a.close(), b.close()]);
+});
 
-  const a = new SerialPort({ path: portA!, baudRate: 0 })
-  const b = new SerialPort({ path: portB!, baudRate: 0 })
+test.serial(
+	"large write: payload larger than the 4 KiB read buffer arrives complete",
+	async () => {
+		if (!hasVirtualPorts) return console.log("skipped: no virtual ports");
 
-  await Promise.all([a.open(), b.open()])
+		const a = new SerialPort({ path: portA!, baudRate: 0 });
+		const b = new SerialPort({ path: portB!, baudRate: 0 });
 
-  const size = 8192
-  const payload = Buffer.alloc(size, 0x42)
-  const received: Buffer[] = []
-  b.on('data', (chunk: Buffer) => received.push(chunk))
+		await Promise.all([a.open(), b.open()]);
 
-  await a.write(payload)
-  await new Promise((resolve) => setTimeout(resolve, 500))
+		const size = 8192;
+		const payload = Buffer.alloc(size, 0x42);
+		const received: Buffer[] = [];
+		b.on("data", (chunk: Buffer) => received.push(chunk));
 
-  const total = Buffer.concat(received)
-  expect(total.length).toBe(size)
-  expect(total).toEqual(payload)
+		await a.write(payload);
+		await new Promise((resolve) => setTimeout(resolve, 500));
 
-  await Promise.all([a.close(), b.close()])
-})
+		const total = Buffer.concat(received);
+		expect(total.length).toBe(size);
+		expect(total).toEqual(payload);
+
+		await Promise.all([a.close(), b.close()]);
+	},
+);
