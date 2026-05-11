@@ -139,10 +139,14 @@ impl NativeSerialPort {
     }
     let mut cb_guard = ForgetGuard(Some(data_callback));
 
-    let port = serialport::new(&path, baud_rate)
+    let mut port = serialport::new(&path, baud_rate)
       .timeout(Duration::from_millis(10))
       .open()
       .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+
+    // Lower DTR immediately so boards with a DTR-to-RESET circuit (e.g. Arduino)
+    // spend as little time in reset as possible on each port open.
+    let _ = port.write_data_terminal_ready(false);
 
     let mut reader = port
       .try_clone()

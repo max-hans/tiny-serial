@@ -11,8 +11,8 @@ import { expect, test } from "bun:test";
 import { ReadlineParser } from "../lib/parsers/ReadlineParser.js";
 import { SerialPort } from "../lib/SerialPort.js";
 
-const portA = process.env["SERIAL_PORT_A"];
-const portB = process.env["SERIAL_PORT_B"];
+const portA = process.env.SERIAL_PORT_A;
+const portB = process.env.SERIAL_PORT_B;
 const hasVirtualPorts = Boolean(portA && portB);
 
 test.serial("listPorts: returns at least one entry", async () => {

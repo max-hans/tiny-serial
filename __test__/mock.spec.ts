@@ -1,3 +1,4 @@
+/** biome-ignore-all lint/suspicious/noExplicitAny: test file */
 import { expect, test } from "bun:test";
 import { MockSerialPort } from "../lib/mock/MockSerialPort.js";
 import { ByteLengthParser } from "../lib/parsers/ByteLengthParser.js";

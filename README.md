@@ -165,6 +165,84 @@ const port = new SerialPort({ path: '/dev/ttyUSB0', baudRate: 9600 }, MockNative
 await port.open()
 ```
 
+## CLI
+
+The package ships a `tiny-serial` binary for debugging and reverse engineering without writing code.
+
+### List ports
+
+```bash
+tiny-serial list
+tiny-serial list --json
+```
+
+### Write to a port
+
+```bash
+tiny-serial write -p /dev/ttyUSB0 -b 9600 "hello\n"
+
+# pipe from stdin
+echo "hello" | tiny-serial write -p /dev/ttyUSB0 -b 9600
+
+# hex data
+tiny-serial write -p /dev/ttyUSB0 -b 9600 --hex "deadbeef"
+```
+
+### Write and wait for a response
+
+Adding `--timeout` and/or `--delimiter` enables wait mode. The response is written to stdout; status messages go to stderr.
+
+```bash
+# wait up to 2 s for a newline-terminated response
+tiny-serial write -p /dev/ttyUSB0 -b 9600 --timeout 2000 "AT\r\n"
+
+# wait for a custom delimiter (no timeout = 30 s default)
+tiny-serial write -p /dev/ttyUSB0 -b 9600 --delimiter "\r\n" "AT\r\n"
+
+# pipe the response to a file
+tiny-serial write -p /dev/ttyUSB0 -b 9600 --timeout 2000 "ping\n" > response.txt
+```
+
+Exits 0 on success, 1 on timeout.
+
+### Arduino / DTR-reset boards
+
+Opening a serial port asserts DTR, which resets Arduino boards. Use `--wait <ms>` to pause after the port opens and before the message is sent, giving the bootloader time to finish and the sketch time to start. Any data received during the wait (e.g. a startup `ready` message) is discarded automatically.
+
+```bash
+# wait 2.5 s for the sketch to start, then send PING and wait for PONG
+tiny-serial write -p /dev/ttyUSB0 -b 9600 --wait 2500 --timeout 3500 "PING\n"
+```
+
+### Stream a port
+
+```bash
+# line-buffered (default)
+tiny-serial stream -p /dev/ttyUSB0 -b 9600
+
+# raw bytes — pipe to hexdump, log files, etc.
+tiny-serial stream -p /dev/ttyUSB0 -b 9600 --raw > capture.bin
+
+# log to file (data → file, status → terminal)
+tiny-serial stream -p /dev/ttyUSB0 -b 9600 > session.log
+```
+
+Press Ctrl+C to stop.
+
+### Port options
+
+All `write` and `stream` subcommands accept the full set of port options:
+
+| Flag | Default | Description |
+|---|---|---|
+| `-p, --port <path>` | — | port path (required) |
+| `-b, --baud <rate>` | — | baud rate (required) |
+| `--data-bits <n>` | 8 | 5, 6, 7, or 8 |
+| `--stop-bits <n>` | 1 | 1, 1.5, or 2 |
+| `--parity <type>` | none | none, odd, even, mark, or space |
+| `--rtscts` | off | RTS/CTS flow control |
+| `--xon` / `--xoff` | off | XON/XOFF software flow control |
+
 ## Development
 
 ```bash
@@ -173,7 +251,17 @@ bun run test          # run all tests
 bun run test:bun      # bun test (pure TS layer only)
 ```
 
-Hardware tests require `socat`: `./scripts/test-hardware.sh`
+Virtual-port tests require `socat`: `./scripts/test-hardware.sh`
+
+Arduino hardware tests use `__test__/arduino.spec.ts`. Flash `arduino/test-device/test-device.ino` to any Arduino, then:
+
+```bash
+ARDUINO_PORT=/dev/ttyUSB0 bun test __test__/arduino.spec.ts
+# optional baud override (default 9600)
+ARDUINO_PORT=/dev/ttyUSB0 ARDUINO_BAUD=115200 bun test __test__/arduino.spec.ts
+```
+
+All Arduino tests are skipped automatically when `ARDUINO_PORT` is not set, so `bun test` always passes without hardware.
 
 ## Performance
 
