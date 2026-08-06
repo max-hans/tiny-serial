@@ -1,5 +1,8 @@
 ![header image](.github/res/header.png)
 
+Important: This repository is no longer maintained, since it has been moved to (https://github.com/Liminal-Machines-Co/serial)[https://github.com/Liminal-Machines-Co/serial].
+This repository will not receive any updates anymore.
+
 # tiny-serial
 
 tiny-serial is a serial port library for Node.js that also works in [Bun](https://bun.sh). It uses a thin native layer written in Rust for OS syscalls. All streams, parsers, and the mock API are written in TypeScript.
